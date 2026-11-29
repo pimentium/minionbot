@@ -135,3 +135,84 @@ def test_http_error_becomes_download_error():
     client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(429)))
     with pytest.raises(DownloadError):
         ThreadsDownloader(client).Fetch(URL0)
+
+
+# ---- share links and links to a later part ------------------------------------------------------------------------------
+
+SHARE = "https://www.threads.com/share/AbC-123_x"
+
+
+def MidThreadPage(earlier, later=(), hasMore=False, targetCode="CODE0"):
+    """The page of a later part: what comes before it is in containing_thread, what follows in self_thread."""
+    target = FullPost(targetCode, "target", "100")
+    def Edges(posts):
+        return {"posts": {"edges": [{"node": p} for p in posts], "page_info": {"has_next_page": hasMore}},
+                "post_ids": {"edges": [{"node": {"pk": p["pk"]}} for p in posts]}}
+    partial = {"id": target["id"], "text_post_app_info": {"containing_thread": Edges(list(earlier)), "self_thread": Edges(list(later))}}
+    return Scripts({"data": {"media": target}}, {"data": {"media": partial}})
+
+
+def test_a_link_to_a_later_part_gets_the_whole_thread_in_order():
+    earlier = [FullPost("A1", "first", "1"), FullPost("A2", "second", "2")]
+    later = [FullPost("A4", "fourth", "4")]
+    result = ParseThreadsPage(URL0, MidThreadPage(earlier, later))
+    assert result.text == "first\n\nsecond\n\ntarget\n\nfourth" and result.notes == []
+
+
+def test_a_reply_to_somebody_else_does_not_pull_in_their_posts():
+    earlier = [FullPost("B1", "bobs post", "1", username="bob")]
+    assert ParseThreadsPage(URL0, MidThreadPage(earlier)).text == "target"
+
+
+def test_only_the_authors_own_run_directly_before_the_post_is_taken():
+    earlier = [FullPost("A1", "mine old", "1"), FullPost("B1", "bob", "2", username="bob"), FullPost("A2", "mine again", "3")]
+    assert ParseThreadsPage(URL0, MidThreadPage(earlier)).text == "mine again\n\ntarget"
+
+
+def test_the_media_of_earlier_parts_comes_first():
+    earlier = [FullPost("A1", "first", "1", image_versions2={"candidates": [{"url": "https://cdn/first.jpg"}]})]
+    later = [FullPost("A3", "third", "3", video_versions=[{"url": "https://cdn/third.mp4"}])]
+    result = ParseThreadsPage(URL0, MidThreadPage(earlier, later))
+    assert [m.url for m in result.media] == ["https://cdn/first.jpg", "https://cdn/third.mp4"]
+
+
+def test_a_partly_loaded_thread_says_so():
+    result = ParseThreadsPage(URL0, MidThreadPage([], [FullPost("A2", "second", "2")], hasMore=True))
+    assert result.notes and "only showed part" in result.notes[0]
+
+
+def Redirecting(location, page):
+    import httpx
+
+    from minionbot.social.threads import ThreadsDownloader
+
+    def Handler(request):
+        if request.url.path.startswith("/share/"):
+            return httpx.Response(302, headers={"location": location})
+        return httpx.Response(200, text=page)
+
+    return ThreadsDownloader(httpx.Client(transport=httpx.MockTransport(Handler), follow_redirects=True))
+
+
+def test_a_share_link_is_followed_to_the_post_and_tracking_is_dropped():
+    post = Redirecting("https://www.threads.com/@alice/post/CODE0?xmt=track&slof=1", RealLayoutPage(["two", "three"])).Fetch(SHARE)
+    assert post.url == URL0 and post.text == "part one\n\ntwo\n\nthree" and post.network == "threads"
+
+
+@pytest.mark.parametrize("location", ["https://www.threads.com/login", "https://evil.example/@alice/post/CODE0", "https://www.threads.com/share/again2"])
+def test_a_share_link_that_leads_elsewhere_is_refused(location):
+    import httpx
+
+    from minionbot.social.threads import ThreadsDownloader
+
+    hops = []
+
+    def Handler(request):
+        hops.append(str(request.url))
+        if str(request.url) == SHARE:
+            return httpx.Response(302, headers={"location": location})
+        return httpx.Response(200, text=RealLayoutPage([]))
+
+    client = httpx.Client(transport=httpx.MockTransport(Handler), follow_redirects=True)
+    with pytest.raises(DownloadError, match="share link"):
+        ThreadsDownloader(client).Fetch(SHARE)

@@ -21,6 +21,8 @@ INSTAGRAM_PATH = re.compile(r"^/(?:[\w.]+/)?(?:p|reel|reels|tv)/[\w-]+", re.IGNO
 INSTAGRAM_STORY_PATH = re.compile(r"^/stories/(?!highlights/)[\w.]+/\d+", re.IGNORECASE)
 TWITTER_PATH = re.compile(r"^/(?:i/web|\w+)/status(?:es)?/\d+", re.IGNORECASE)
 THREADS_PATH = re.compile(r"^/@[\w.]+/post/[\w-]+", re.IGNORECASE)
+# "Share" links redirect to the post's normal address; the downloader follows the redirect.
+THREADS_SHARE_PATH = re.compile(r"^/share/[\w-]+", re.IGNORECASE)
 # Facebook links whose path alone identifies the post: any query (__cft__, __tn__, fbclid, ...) is noise.
 FACEBOOK_PATH = re.compile(
     r"^/(?:[^/]+/(?:posts|videos|photos)/|reel/|share/|groups/[^/]+/(?:posts|permalink)/)",
@@ -71,7 +73,7 @@ def Classify(url: str) -> Link | None:
         return Link("instagram", Clean("www.instagram.com", match.group(0).rstrip("/") + "/"))
     if host in TWITTER_HOSTS and (match := TWITTER_PATH.match(path)):
         return Link("twitter", Clean(HOST_PREFIXES.sub("", host), match.group(0)))
-    if host in THREADS_HOSTS and (match := THREADS_PATH.match(path)):
+    if host in THREADS_HOSTS and (match := THREADS_PATH.match(path) or THREADS_SHARE_PATH.match(path)):
         return Link("threads", Clean("www." + HOST_PREFIXES.sub("", host), match.group(0)))
     if host in FACEBOOK_SHORT_HOSTS or host in FACEBOOK_HOSTS:
         return FacebookLink(host, path, parts.query)

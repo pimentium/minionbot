@@ -227,6 +227,12 @@ such pages (they are never read implicitly). Supported post links given to `/url
 Single story links (`instagram.com/stories/<user>/<id>`) are downloaded like posts (photo or video, via the logged-in
 session). Stories vanish after 24 hours, so an expired one is reported as such. Highlights are not supported.
 
+### Threads
+
+Both post links (`threads.com/@user/post/<code>`) and share links (`threads.com/share/<code>`) work. The author's whole
+thread comes back as one reply (texts joined, all media), whichever part the link points to. Very long threads that
+Threads only loads partly are marked as such.
+
 ### Link cleaning
 
 Links are reduced to what identifies the post before anything is downloaded, so tracking noise never reaches

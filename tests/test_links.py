@@ -10,6 +10,7 @@ from minionbot.social.models import Link
         ("https://www.instagram.com/p/ABC123/?igsh=xyz", "instagram"),
         ("https://instagram.com/reel/ABC_123/", "instagram"),
         ("https://www.instagram.com/stories/danbiggles/4037489269225376125?utm_source=ig_story_item_share&dmpr=czJpaDlyajhxMzI1", "instagram"),
+        ("https://www.threads.com/share/BAvT-akkPw", "threads"),
         ("https://www.instagram.com/someuser/reel/ABC123/", "instagram"),
         ("https://twitter.com/jack/status/20", "twitter"),
         ("https://x.com/jack/status/20?s=46&t=abc", "twitter"),
@@ -133,3 +134,10 @@ def test_find_links_includes_hidden_text_links():
 
 def test_find_links_none():
     assert FindLinks("hello https://example.com") == []
+
+
+def test_threads_share_links_are_cleaned():
+    from minionbot.social.links import Classify
+
+    assert Classify("https://threads.net/share/BAvT-akkPw/?xmt=abc#x").url == "https://www.threads.net/share/BAvT-akkPw"
+    assert Classify("https://www.threads.com/share/") is None

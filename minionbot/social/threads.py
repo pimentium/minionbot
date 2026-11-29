@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from minionbot.social.links import THREADS_PATH, THREADS_SHARE_PATH, Classify
 from minionbot.social.models import PHOTO, VIDEO, DownloadError, RemoteMedia, RemotePost
 
 LOGGER = logging.getLogger(__name__)
@@ -85,11 +86,13 @@ def SameAuthorPostsInThreadItems(blobs: list, code: str) -> list[dict]:
     return []
 
 
-def SelfThreadNodes(post: dict) -> list[dict]:
-    """The author's later parts, from text_post_app_info.self_thread, in the page's own order (post_ids)."""
+def ThreadNodes(post: dict, key: str) -> tuple[list[dict], bool]:
+    """Posts listed under text_post_app_info.<key> (self_thread: the author's later parts; containing_thread: what
+    comes before a post), in the page's own order (post_ids), and whether the page holds only some of them."""
     info = post.get("text_post_app_info") or {}
-    thread = info.get("self_thread") or {}
-    nodes = [edge["node"] for edge in (thread.get("posts") or {}).get("edges") or [] if isinstance(edge, dict) and isinstance(edge.get("node"), dict)]
+    thread = info.get(key) or {}
+    posts = thread.get("posts") or {}
+    nodes = [edge["node"] for edge in posts.get("edges") or [] if isinstance(edge, dict) and isinstance(edge.get("node"), dict)]
     order = [
         (edge.get("node") or {}).get("pk")
         for edge in (thread.get("post_ids") or {}).get("edges") or []
@@ -97,7 +100,24 @@ def SelfThreadNodes(post: dict) -> list[dict]:
     ]
     if order:
         nodes.sort(key=lambda node: order.index(node.get("pk")) if node.get("pk") in order else len(order))
-    return nodes
+    return nodes, bool((posts.get("page_info") or {}).get("has_next_page"))
+
+
+def Username(post: dict) -> str | None:
+    return (post.get("user") or {}).get("username")
+
+
+def EarlierOwnParts(nodes: list[dict], code: str, username: str | None) -> list[dict]:
+    """The author's own parts directly before the post: stop at the first post by somebody else (the post is then
+    a reply to them, not part of their thread)."""
+    codes = [node.get("code") for node in nodes]
+    before = nodes[: codes.index(code)] if code in codes else nodes
+    parts: list[dict] = []
+    for node in reversed(before):
+        if Username(node) != username:
+            break
+        parts.insert(0, node)
+    return parts
 
 
 def AuthorLabel(user: dict) -> str:
@@ -117,19 +137,34 @@ def ParseThreadsPage(url: str, html: str) -> RemotePost:
     if not parts:
         raise DownloadError("Could not read this Threads post (it may need a login, or Threads changed its page).")
     known = {part.get("code") for part in parts}
-    postId = parts[0].get("id")
-    # The rest of the thread hangs off a partial copy of the post ({id, text_post_app_info}, no code), so match on id.
-    owners = [node for blob in blobs for node in Walk(blob) if postId and node.get("id") == postId]
+    target = next((part for part in parts if part.get("code") == code), parts[0])
+    username = Username(target)
+    # The rest of the thread hangs off partial copies of the post ({id, text_post_app_info}, no code): match on id.
+    ids = {part.get("id") for part in (parts[0], target) if part.get("id")}
+    owners = [node for blob in blobs for node in Walk(blob) if node.get("id") in ids]
+    incomplete = False
+    earlier: list[dict] = []
     for owner in owners:
-        for node in SelfThreadNodes(owner):
-            if node.get("code") not in known and (node.get("user") or {}).get("username") == parts[0]["user"].get("username"):
+        # A link to a later part: the parts before it are in containing_thread.
+        nodes, more = ThreadNodes(owner, "containing_thread")
+        for node in EarlierOwnParts(nodes, code, username):
+            if node.get("code") not in known:
+                earlier.append(node)
+                known.add(node.get("code"))
+                incomplete = incomplete or more
+        nodes, more = ThreadNodes(owner, "self_thread")
+        for node in nodes:
+            if node.get("code") not in known and Username(node) == username:
                 parts.append(node)
                 known.add(node.get("code"))
+        incomplete = incomplete or more
+    parts = earlier + parts
     texts = [(part.get("caption") or {}).get("text") or "" for part in parts]
     media: list[RemoteMedia] = []
     for part in parts:
         media += PostMedia(part)
-    return RemotePost("threads", url, AuthorLabel(parts[0]["user"]), "\n\n".join(t for t in texts if t), media)
+    notes = ["This is a long thread: Threads only showed part of it."] if incomplete else []
+    return RemotePost("threads", url, AuthorLabel(parts[0]["user"]), "\n\n".join(t for t in texts if t), media, notes)
 
 
 class ThreadsDownloader:
@@ -143,4 +178,14 @@ class ThreadsDownloader:
         except httpx.HTTPError as error:
             LOGGER.warning("Threads fetch failed for %s: %s", url, type(error).__name__)
             raise DownloadError("Could not open this Threads post.") from error
-        return ParseThreadsPage(url, response.text)
+        return ParseThreadsPage(PostUrl(url, str(response.url)), response.text)
+
+
+def PostUrl(requested: str, final: str) -> str:
+    """The post's normal address: share links redirect to it (with tracking parameters, which are dropped)."""
+    link = Classify(final)
+    if link and link.network == "threads" and THREADS_PATH.match(urlsplit(link.url).path):
+        return link.url
+    if THREADS_SHARE_PATH.match(urlsplit(requested).path):
+        raise DownloadError("This Threads share link doesn't lead to a post (it may be expired, or need a login).")
+    return requested

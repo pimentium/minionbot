@@ -112,6 +112,10 @@ Personal Telegram bot (python-telegram-bot v22, polling). See README.md for usag
   `PAGE_HEADERS` (no zstd, httpx can't decode it). Threads thread parts live under
   `text_post_app_info.self_thread.posts.edges[].node` of a PARTIAL copy of the post (`{id, text_post_app_info}`,
   matched by `id`), ordered by `self_thread.post_ids`.
+- Threads `/share/<code>` links 302-redirect to the post (`PostUrl` checks the target and drops `xmt`/`slof`). A later
+  part's page lists the earlier ones under `text_post_app_info.containing_thread` (only the author's contiguous run is
+  merged, so replies to others stay alone). `has_next_page` -> a note (pagination not implemented). Verified live
+  (anonymous) with a 4-part thread via its share link and via part 3.
 - Facebook: gallery-dl (media) + `facebook.py` page reader (sharer's own author/text; gallery-dl follows shares
   to the original and has no option for this).
 - Social-host links that `Classify` rejects (profiles, feeds, highlights) are "unsupported": `Decide` -> `UNSUPPORTED` kind, reply
