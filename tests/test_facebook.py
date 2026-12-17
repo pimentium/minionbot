@@ -10,9 +10,11 @@ from minionbot.social.facebook import (
     FacebookPageReader,
     FacebookStory,
     ParseFacebookPage,
+    ParseFacebookVideo,
+    VideoId,
 )
 from minionbot.social.factory import BuildDownloaders
-from minionbot.social.models import PHOTO, DownloadError, RemoteMedia, RemotePost, SocialAccount
+from minionbot.social.models import PHOTO, VIDEO, DownloadError, RemoteMedia, RemotePost, SocialAccount
 
 URL = "https://www.facebook.com/sharer/posts/pfbidX"
 
@@ -95,8 +97,11 @@ class StubReader:
     def __init__(self, story):
         self.story = story
 
-    def Read(self, url):
-        return self.story
+    def Load(self, url):
+        return (url, "") if self.story is not None else None
+
+    def Story(self, page):
+        return self.story if page else None
 
 
 def test_downloader_combines_both_sources():
@@ -152,3 +157,58 @@ def test_reader_survives_unreadable_cookie_file(tmp_path):
 def test_factory_builds_facebook_downloader():
     assert isinstance(BuildDownloaders({"facebook": SocialAccount(cookiesFile="/nonexistent")})["facebook"], FacebookDownloader)
     assert isinstance(BuildDownloaders({})["facebook"], FacebookDownloader)
+
+
+# ---- videos: reels and share links --------------------------------------------------------------------------------------
+
+VIDEO_PAGE_ID = "2388213708593933"
+SHARE_VIDEO = "https://www.facebook.com/share/v/1EdZe2JKHv/"
+REEL = f"https://www.facebook.com/reel/{VIDEO_PAGE_ID}/?rdid=x"
+
+
+def Scripts(*items):
+    return "<html>" + "".join(f'<script type="application/json" data-sjs>{json.dumps(i)}</script>' for i in items) + "</html>"
+
+
+def VideoPage(hd="https://video.fbcdn.net/hd.mp4", sd="https://video.fbcdn.net/sd.mp4"):
+    story = {"message": {"text": "A caption"}, "short_form_video_context": {"video_owner": {"name": "U2Valencia"}}}
+    related = {"id": "999", "browser_native_hd_url": "https://video.fbcdn.net/related.mp4",
+               "creation_story": {"message": {"text": "other"}, "short_form_video_context": {"video_owner": {"name": "Other"}}}}
+    urls = {"id": VIDEO_PAGE_ID, "browser_native_hd_url": hd, "browser_native_sd_url": sd}
+    return Scripts({"a": related}, {"data": {"video": {"id": VIDEO_PAGE_ID, "creation_story": story}}}, {"delivery": urls})
+
+
+@pytest.mark.parametrize("url,videoId", [
+    (REEL, VIDEO_PAGE_ID),
+    ("https://www.facebook.com/watch/?v=123", "123"),
+    ("https://www.facebook.com/video.php?v=123", "123"),
+    ("https://www.facebook.com/someone/videos/123/", "123"),
+    ("https://www.facebook.com/someone/videos/a-title/123", "123"),
+    ("https://www.facebook.com/someone/posts/pfbid0abc", None),
+    ("https://www.facebook.com/watch/?v=abc", None),
+    ("https://www.facebook.com/login", None),
+])
+def test_video_id(url, videoId):
+    assert VideoId(url) == videoId
+
+
+def test_the_video_with_sound_and_its_caption_come_from_the_page_not_from_related_videos():
+    video = ParseFacebookVideo(VideoPage(), VIDEO_PAGE_ID)
+    assert (video.url, video.author, video.text) == ("https://video.fbcdn.net/hd.mp4", "U2Valencia", "A caption")
+
+
+def test_sd_is_used_without_hd_and_nothing_without_either():
+    assert ParseFacebookVideo(VideoPage(hd=None), VIDEO_PAGE_ID).url.endswith("sd.mp4")
+    assert ParseFacebookVideo(VideoPage(hd=None, sd=None), VIDEO_PAGE_ID) is None
+
+
+def test_a_share_link_redirecting_to_a_reel_is_downloaded_without_gallery_dl():
+    def Handler(request):
+        if request.url.path.startswith("/share/"):
+            return httpx.Response(302, headers={"location": REEL})
+        return httpx.Response(200, text=VideoPage())
+
+    reader = FacebookPageReader(client=httpx.Client(transport=httpx.MockTransport(Handler), follow_redirects=True))
+    post = FacebookDownloader(StubGallery(error=DownloadError("Unsupported URL")), reader).Fetch(SHARE_VIDEO)
+    assert post.url == SHARE_VIDEO and post.author == "U2Valencia" and post.text == "A caption"
+    assert [(m.url, m.kind) for m in post.media] == [("https://video.fbcdn.net/hd.mp4", VIDEO)]

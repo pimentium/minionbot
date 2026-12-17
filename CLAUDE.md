@@ -118,6 +118,9 @@ Personal Telegram bot (python-telegram-bot v22, polling). See README.md for usag
   (anonymous) with a 4-part thread via its share link and via part 3.
 - Facebook: gallery-dl (media) + `facebook.py` page reader (sharer's own author/text; gallery-dl follows shares
   to the original and has no option for this).
+- Facebook videos (share/v, reel, watch, videos) come from the page's `browser_native_hd_url`/`sd` for that video id
+  (progressive H.264 with sound). gallery-dl rejects share/v and reel addresses and for watch ones returns silent AV1 video plus
+  separate audio. Verified live (anonymous) up to the media URL for one reel; the download itself was not.
 - Social-host links that `Classify` rejects (profiles, feeds, highlights) are "unsupported": `Decide` -> `UNSUPPORTED` kind, reply
   `UNSUPPORTED_TEXT` suggesting `/url`; `FindWebUrls` skips them unless `includeSocial=True` (explicit `/url`, `/rus`, `/eng` only).
 - Strangers get `store.DeniedText()` ("Please ask my owner @x ...") everywhere; owner = user with the owner

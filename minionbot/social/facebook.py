@@ -12,11 +12,12 @@ import logging
 import re
 from dataclasses import dataclass
 from http.cookiejar import MozillaCookieJar
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
 from minionbot.social.gallerydl import GalleryDlDownloader
-from minionbot.social.models import DownloadError, RemotePost
+from minionbot.social.models import VIDEO, DownloadError, RemoteMedia, RemotePost
 
 LOGGER = logging.getLogger(__name__)
 
@@ -33,6 +34,7 @@ PAGE_HEADERS = {
     "Sec-Fetch-Site": "same-origin",
 }
 SHARED_HEADER = "↪ Shared post by {author}:"
+VIDEO_PATH = re.compile(r"^/(?:reel|[^/]+/videos(?:/[^/]+)?)/(\d+)/?$", re.IGNORECASE)
 
 
 @dataclass
@@ -80,6 +82,55 @@ def ParseFacebookPage(html: str) -> FacebookStory | None:
     return None
 
 
+def VideoId(url: str) -> str | None:
+    """The video's number, for reel / videos / watch addresses (share links redirect to one of these)."""
+    parts = urlsplit(url)
+    match = VIDEO_PATH.match(parts.path)
+    if match:
+        return match.group(1)
+    if re.match(r"^/(?:watch/?|video\.php)$", parts.path, re.IGNORECASE):
+        value = parse_qs(parts.query).get("v", [""])[0]
+        return value if value.isdigit() else None
+    return None
+
+
+def Name(node) -> str:
+    return str(node.get("name") or "") if isinstance(node, dict) else ""
+
+
+@dataclass
+class FacebookVideo:
+    url: str
+    author: str
+    text: str
+
+
+def ParseFacebookVideo(html: str, videoId: str) -> FacebookVideo | None:
+    """The ready-made MP4 (picture AND sound) of one video, with its author and caption.
+
+    Related videos are embedded in the same page, so only nodes carrying this video's id count.
+    """
+    fileUrl = author = text = ""
+    for raw in SCRIPT_PATTERN.findall(html):
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            continue
+        for node in Walk(data):
+            if str(node.get("id") or node.get("videoId") or "") != videoId:
+                continue
+            fileUrl = fileUrl or str(node.get("browser_native_hd_url") or node.get("browser_native_sd_url") or "")
+            story = node.get("creation_story")
+            story = story if isinstance(story, dict) else {}
+            message = story.get("message")
+            if isinstance(message, dict):
+                text = text or str(message.get("text") or "")
+            context = story.get("short_form_video_context")
+            owner = context.get("video_owner") if isinstance(context, dict) else None
+            author = author or Name(owner) or Name(node.get("owner"))
+    return FacebookVideo(fileUrl, author, text) if fileUrl.startswith("https://") else None
+
+
 class FacebookPageReader:
     def __init__(self, cookiesFile: str = "", client: httpx.Client | None = None):
         cookies = None
@@ -92,14 +143,22 @@ class FacebookPageReader:
                 cookies = None
         self.client = client or httpx.Client(headers=PAGE_HEADERS, cookies=cookies, follow_redirects=True, timeout=30)
 
-    def Read(self, url: str) -> FacebookStory | None:
+    def Load(self, url: str) -> tuple[str, str] | None:
+        """(address after redirects, page HTML), or None if the page can't be fetched."""
         try:
             response = self.client.get(url)
             response.raise_for_status()
         except httpx.HTTPError as error:
             LOGGER.warning("Facebook page fetch failed for %s: %s", url, type(error).__name__)
             return None
-        return ParseFacebookPage(response.text)
+        return str(response.url), response.text
+
+    @staticmethod
+    def Story(page: tuple[str, str] | None) -> FacebookStory | None:
+        return ParseFacebookPage(page[1]) if page else None
+
+    def Read(self, url: str) -> FacebookStory | None:
+        return self.Story(self.Load(url))
 
 
 def Combine(post: RemotePost, story: FacebookStory | None) -> RemotePost:
@@ -128,7 +187,13 @@ class FacebookDownloader:
         self.reader = reader
 
     def Fetch(self, url: str) -> RemotePost:
-        story = self.reader.Read(url)
+        page = self.reader.Load(url)
+        if page and isinstance(page[1], str):
+            videoId = VideoId(page[0])
+            video = ParseFacebookVideo(page[1], videoId) if videoId else None
+            if video:  # gallery-dl rejects reel/share addresses and serves picture and sound as separate files
+                return RemotePost("facebook", url, video.author, video.text, [RemoteMedia(video.url, VIDEO)])
+        story = self.reader.Story(page)
         try:
             post = self.galleryDl.Fetch(url)
         except DownloadError:
