@@ -9,6 +9,7 @@ from minionbot.social.facebook import (
     FacebookDownloader,
     FacebookPageReader,
     FacebookStory,
+    NO_VIDEO_NOTE,
     ParseFacebookPage,
     ParseFacebookVideo,
     VideoId,
@@ -212,3 +213,46 @@ def test_a_share_link_redirecting_to_a_reel_is_downloaded_without_gallery_dl():
     post = FacebookDownloader(StubGallery(error=DownloadError("Unsupported URL")), reader).Fetch(SHARE_VIDEO)
     assert post.url == SHARE_VIDEO and post.author == "U2Valencia" and post.text == "A caption"
     assert [(m.url, m.kind) for m in post.media] == [("https://video.fbcdn.net/hd.mp4", VIDEO)]
+
+
+class PageReader(StubReader):
+    """Serves one fixed page for a reel address; `story` is what a story lookup finds on it."""
+
+    def __init__(self, html, story=None):
+        self.html, self.story, self.loaded = html, story, 0
+
+    def Load(self, url):
+        self.loaded += 1
+        return (REEL, self.html)
+
+    def Story(self, page):
+        return self.story
+
+
+LOGGED_IN = Scripts({"data": {"video": {"id": VIDEO_PAGE_ID}}})  # no ready-made file on this layout
+NOTHING = StubGallery(error=DownloadError("Unsupported URL"))
+
+
+def test_when_the_logged_in_page_has_no_file_the_anonymous_page_is_used():
+    anonymous = PageReader(VideoPage())
+    post = FacebookDownloader(NOTHING, PageReader(LOGGED_IN, FacebookStory("A", "text")), anonymous).Fetch(SHARE_VIDEO)
+    assert [m.url for m in post.media] == ["https://video.fbcdn.net/hd.mp4"] and post.notes == [] and anonymous.loaded == 1
+
+
+def test_the_anonymous_page_is_not_needed_when_the_first_one_has_the_video():
+    anonymous = PageReader(VideoPage())
+    FacebookDownloader(NOTHING, PageReader(VideoPage()), anonymous).Fetch(SHARE_VIDEO)
+    assert anonymous.loaded == 0
+
+
+def test_a_video_that_cannot_be_found_is_mentioned_not_silently_dropped():
+    reader = PageReader(LOGGED_IN, FacebookStory("A", "just text"))
+    post = FacebookDownloader(NOTHING, reader, PageReader(LOGGED_IN)).Fetch(SHARE_VIDEO)
+    assert post.media == [] and post.text == "just text" and post.notes == [NO_VIDEO_NOTE]
+
+
+def test_factory_adds_an_anonymous_reader_only_with_cookies(tmp_path):
+    cookies = tmp_path / "c.txt"
+    cookies.write_text("# Netscape HTTP Cookie File\n")
+    assert BuildDownloaders({"facebook": SocialAccount(cookiesFile=str(cookies))})["facebook"].anonymousReader is not None
+    assert BuildDownloaders({})["facebook"].anonymousReader is None

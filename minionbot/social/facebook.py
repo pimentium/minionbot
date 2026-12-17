@@ -34,6 +34,7 @@ PAGE_HEADERS = {
     "Sec-Fetch-Site": "same-origin",
 }
 SHARED_HEADER = "↪ Shared post by {author}:"
+NO_VIDEO_NOTE = "(I couldn't get the video from Facebook.)"
 VIDEO_PATH = re.compile(r"^/(?:reel|[^/]+/videos(?:/[^/]+)?)/(\d+)/?$", re.IGNORECASE)
 
 
@@ -182,17 +183,26 @@ def Combine(post: RemotePost, story: FacebookStory | None) -> RemotePost:
 
 
 class FacebookDownloader:
-    def __init__(self, galleryDl: GalleryDlDownloader, reader: FacebookPageReader):
+    def __init__(self, galleryDl: GalleryDlDownloader, reader: FacebookPageReader, anonymousReader: FacebookPageReader | None = None):
+        """anonymousReader: set when `reader` is logged in; Facebook serves logged-in browsers a different page."""
         self.galleryDl = galleryDl
         self.reader = reader
+        self.anonymousReader = anonymousReader
+
+    @staticmethod
+    def _Video(page) -> tuple[bool, FacebookVideo | None]:
+        """(the page is a video's page, the video found on it)."""
+        videoId = VideoId(page[0]) if page and isinstance(page[1], str) else None
+        return bool(videoId), ParseFacebookVideo(page[1], videoId) if videoId else None
 
     def Fetch(self, url: str) -> RemotePost:
         page = self.reader.Load(url)
-        if page and isinstance(page[1], str):
-            videoId = VideoId(page[0])
-            video = ParseFacebookVideo(page[1], videoId) if videoId else None
-            if video:  # gallery-dl rejects reel/share addresses and serves picture and sound as separate files
-                return RemotePost("facebook", url, video.author, video.text, [RemoteMedia(video.url, VIDEO)])
+        isVideo, video = self._Video(page)
+        if not video and self.anonymousReader:
+            anonymousIsVideo, video = self._Video(self.anonymousReader.Load(url))
+            isVideo = isVideo or anonymousIsVideo
+        if video:  # gallery-dl rejects reel/share addresses and serves picture and sound as separate files
+            return RemotePost("facebook", url, video.author, video.text, [RemoteMedia(video.url, VIDEO)])
         story = self.reader.Story(page)
         try:
             post = self.galleryDl.Fetch(url)
@@ -200,4 +210,7 @@ class FacebookDownloader:
             if story is None or not (story.text or (story.shared and story.shared.text)):
                 raise
             post = RemotePost("facebook", url, "", "")  # a post without media: text only
+        if isVideo and not post.media:
+            LOGGER.warning("No video file found on the Facebook page for %s", url)
+            post.notes.append(NO_VIDEO_NOTE)
         return Combine(post, story)

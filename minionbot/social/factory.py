@@ -12,11 +12,13 @@ NETWORKS = ("instagram", "facebook", "twitter", "threads")
 
 
 def BuildDownloaders(accounts: dict[str, SocialAccount]) -> dict:
+    facebookCookies = accounts["facebook"].cookiesFile if "facebook" in accounts else ""
     downloaders: dict = {
         "twitter": GalleryDlDownloader("twitter", accounts.get("twitter")),
         "facebook": FacebookDownloader(
             GalleryDlDownloader("facebook", accounts.get("facebook")),
-            FacebookPageReader(accounts["facebook"].cookiesFile if "facebook" in accounts else ""),
+            FacebookPageReader(facebookCookies),
+            FacebookPageReader() if facebookCookies else None,
         ),
         "threads": ThreadsDownloader(),
     }
