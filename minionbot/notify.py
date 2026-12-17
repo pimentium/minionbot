@@ -10,6 +10,7 @@ import time
 import traceback
 from typing import Callable, Iterable
 
+from minionbot.changes import ReleaseNotes
 from minionbot.users import UserStore
 from minionbot.version import DescribeVersion
 
@@ -50,6 +51,7 @@ class Notifier:
         cooldownSeconds: float = COOLDOWN_SECONDS,
         clock: Callable[[], float] = time.monotonic,
         describeRuntime: Callable[[], str] = DescribeRuntime,
+        releaseNotes: ReleaseNotes | None = None,
     ):
         self.bot = bot
         self.store = store
@@ -57,6 +59,7 @@ class Notifier:
         self.cooldownSeconds = cooldownSeconds
         self.clock = clock
         self.describeRuntime = describeRuntime
+        self.releaseNotes = releaseNotes
         self.lastSent: dict[tuple, float] = {}
         self.suppressed: dict[tuple, int] = {}
 
@@ -88,7 +91,13 @@ class Notifier:
             lines.append(f"Group privacy mode: {'ON' if privacyOn else 'OFF'}")
         if restartInfo:
             lines.append(f"Restarted: {restartInfo}")
-        return await self.Send("\n".join(lines))
+        changes = self.releaseNotes.Pending() if self.releaseNotes else []
+        if changes:  # last: a too long message loses the end of the list, not the basic information
+            lines += ["", "Changes:", *changes]
+        sent = await self.Send("\n".join(lines))
+        if sent and changes:
+            self.releaseNotes.MarkAnnounced()
+        return sent
 
     async def ReportFailure(self, where: str, error: BaseException) -> bool:
         """Tell the owner about an unhandled error. The same error is reported at most once per cooldown."""

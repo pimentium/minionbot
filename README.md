@@ -274,6 +274,8 @@ messages.
   Docker, Python version, pid, bot name, number of configured users and the group privacy mode. The owner must
   have written to the bot at least once (Telegram doesn't let bots start conversations); if the owner was added
   by `@username` only, the message is skipped until their numeric ID is known (the log says so).
+  The first start of a newly deployed release also lists its changes (the commit messages of the push, at most 15
+  lines); a restart of the same release does not repeat them.
 - **Failure messages:** unhandled errors (a bug while handling a message or command, an unexpected download or
   send failure, a polling error such as two instances running at once) are sent to the owner with where it
   happened, the error and the tail of the traceback. Expected problems (private post, expired session, network

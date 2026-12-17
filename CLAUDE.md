@@ -22,6 +22,8 @@ Personal Telegram bot (python-telegram-bot v22, polling). See README.md for usag
 - `minionbot/notify.py`: `Notifier` (owner messages: startup, failures; scrubs secrets; 10 min cooldown per error).
   `minionbot/supervisor.py`: `RunForever` restart loop with backoff. `bot.py` has the PTB error handler and
   `RedactingFilter` (log redaction).
+- `minionbot/changes.py`: `deploy.yml` writes `minionbot/CHANGES` (commit messages of the push); `ReleaseNotes` adds them
+  to the start message once per version (remembered in `announced_version` next to the users file), as Zaits does.
 - `minionbot/social/`: `links.py` (URL classification), `triggers.py` (when to react / which links),
   `instagram.py` (instagrapi, sessionid cookie), `gallerydl.py` (Twitter/Facebook + Twitter thread merge), `threads.py`
   (custom page reader), `fetch.py` (media download + size limits), `videoinfo.py` (pure-Python MP4 width/height/duration), `format.py`, `service.py`, `factory.py`.

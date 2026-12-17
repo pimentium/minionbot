@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0        # the commits since the last push are listed in the start message
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -39,12 +41,21 @@ jobs:
           python -m pytest -q
 
       - name: Pack the release (the code and the libraries for the server's Python)
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
           mkdir release
           cp -r minionbot main.py requirements.txt release/
           find release -name __pycache__ -prune -exec rm -rf {} +
           # The version the bot reports in its start message
           printf '{"commit": "%s", "date": "%s"}\n' "$GITHUB_SHA" "$(git log -1 --format=%cI)" > release/minionbot/version.json
+          # What the start message lists as changes (minionbot/changes.py): the messages of the commits of this push,
+          # or of the last commit when the push has no usable "before" (a manual run, a new branch, a forced push)
+          if [ -n "${BEFORE:-}" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            git log --reverse --format=%B "$BEFORE..$GITHUB_SHA" > release/minionbot/CHANGES
+          else
+            git log -1 --format=%B "$GITHUB_SHA" > release/minionbot/CHANGES
+          fi
           cd release
           # Wheels for the server (Debian 12, glibc 2.36, x86-64) whatever the runner is; only prebuilt wheels
           python -m pip install --no-compile --target deps --only-binary=:all: \

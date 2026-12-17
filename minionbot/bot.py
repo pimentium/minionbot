@@ -15,6 +15,7 @@ from telegram.ext import Application, ApplicationBuilder, CallbackQueryHandler, 
 
 from minionbot.ai.markdown import SplitMarkdown, ToHtml
 from minionbot.builtin import ENG_USAGE, GEMINI_USAGE, GOOGLE_USAGE, RUS_USAGE, SOCIAL_USAGE, URL_USAGE
+from minionbot.changes import ReleaseNotes
 from minionbot.commands import UNKNOWN_COMMAND_TEXT, CommandRegistry
 from minionbot.config import Config
 from minionbot.control import BotControl
@@ -807,7 +808,8 @@ def BuildApplication(
     builder = ApplicationBuilder().token(config.botToken).concurrent_updates(True).read_timeout(30).write_timeout(UPLOAD_TIMEOUT)
     application = builder.build()
     secrets = [config.botToken, config.telegraphToken, config.serpApiKey, config.geminiKey] + [v for a in config.accounts.values() for v in (a.sessionId, a.authToken)]
-    notifier = Notifier(application.bot, store, secrets)
+    releaseNotes = ReleaseNotes(Path(config.usersFile).parent / "announced_version")
+    notifier = Notifier(application.bot, store, secrets, releaseNotes=releaseNotes)
     application.post_init = MakePostInit(notifier, restartInfo, config.readyFile)
     application.post_shutdown = MakePostShutdown(service, webService, searchClient)
     application.add_error_handler(MakeErrorHandler(notifier))
